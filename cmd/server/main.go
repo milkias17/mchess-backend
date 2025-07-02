@@ -70,6 +70,7 @@ func main() {
 	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
 		AllowOrigins:     []string{"http://localhost:3000"},
 		AllowCredentials: true,
+		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 	}))
 	e.Use(middleware.LoggerWithConfig(middleware.LoggerConfig{
 		Format: "uri: ${uri} method: ${method} status: ${status} latency: ${latency}ms header:${header:Authorization}\n",
@@ -86,14 +87,20 @@ func main() {
 	authHandler := handlers.NewAuthHandler(authService)
 
 	userGroup := e.Group("/user")
-	authHandler.RegisterMiddlewares(userGroup)
-
 	userHandler := handlers.NewUserHandler(userService)
+	userHandler.RegisterSignUpRoute(userGroup)
+	authHandler.RegisterMiddlewares(userGroup)
 
 	userHandler.RegisterRoutes(userGroup)
 
 	authGroup := e.Group("/auth")
 	authHandler.RegisterRoutes(authGroup)
+
+	gameGroup := e.Group("/game")
+	gameRepo := repositories.NewGameRepository(db)
+	gameService := services.NewGameService(gameRepo)
+	gameHandler := handlers.NewGameHandler(gameService)
+	gameHandler.RegisterRoutes(gameGroup)
 
 	e.Logger.Fatal(e.Start(":1323"))
 }

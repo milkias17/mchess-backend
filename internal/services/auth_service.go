@@ -9,10 +9,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -29,7 +32,8 @@ const (
 type AuthService interface {
 	LoginUser(username string, password string) (string, string, error)
 	AuthorizeUser(userId string, accessToken string) error
-	GetAccessToken(userId string, refreshToken string) (string, error)
+	GetAccessToken(userId string, refreshToken string) (string, bool, error)
+	ClearRefreshToken(userId string, refreshToken string) error
 }
 
 type authService struct {
@@ -62,7 +66,7 @@ func GetSecretKey() []byte {
 	return secretKey
 }
 
-func createToken(claims *jwt.MapClaims) (string, error) {
+func createToken(claims *jwtCustomClaims) (string, error) {
 	token := jwt.NewWithClaims(jwt.SigningMethodHS512, *claims)
 
 	secretKey := GetSecretKey()
@@ -122,23 +126,40 @@ func (s *authService) validateRefreshToken(
 	userId string,
 	refreshTokenString string,
 ) (string, TokenVerificationStatus, error) {
-	refreshToken, err := s.repo.GetRefreshToken(userId)
+	identifier, secret, err := splitRefreshToken(refreshTokenString)
+	if err != nil {
+		return "", TokenInvalid, err
+	}
+	refreshToken, err := s.repo.GetRefreshToken(identifier, userId)
 	if err != nil || refreshToken == nil {
+		slog.Info(
+			"Refresh token not found or error retrieving",
+			"userId",
+			userId,
+			"error",
+			err,
+			"identifier",
+			identifier,
+		)
 		return "", TokenNotFound, err
 	}
 
 	if refreshToken.Revoked {
+		slog.Info("Refresh token revoked", "userId", userId)
 		return "", TokenRevoked, nil
 	}
 
 	if refreshToken.ExpiresAt.Before(time.Now()) {
+		slog.Info("Refresh token expired", "userId", userId, "expires_at", refreshToken.ExpiresAt)
 		return "", TokenExpired, nil
 	}
 
-	if err := VerifyPassword(refreshTokenString, refreshToken.Token); err != nil {
+	if err := VerifyPassword(secret, refreshToken.Token); err != nil {
+		slog.Info("Refresh token string verification failed", "userId", userId)
 		return "", TokenInvalid, nil
 	}
 
+	slog.Info("Refresh token validated successfully", "userId", userId)
 	return refreshToken.Token, TokenValid, nil
 }
 
@@ -193,21 +214,27 @@ func validateAccessToken(tokenString string, userId string) (TokenVerificationSt
 	return TokenValid, nil
 }
 
-func createRefreshToken(userId string) (string, string, error) {
-	token, err := generateSecureToken(32)
+func createRefreshToken(userId string) (string, string, string, error) {
+	identifier := uuid.New().String()
+
+	secret, err := generateSecureToken(32)
 	if err != nil {
-		return "", "", err
-	}
-	hashedToken, err := HashPassword(token)
-	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 
-	return token, hashedToken, nil
+	hashedSecret, err := HashPassword(secret)
+	if err != nil {
+		return "", "", "", err
+	}
+
+	fullPlainToken := identifier + "." + secret
+
+	return fullPlainToken, identifier, hashedSecret, nil
 }
 
-func createDbRefreshToken(userId, token string) (*models.RefreshTokenEntity, error) {
+func createDbRefreshToken(identifier, userId, token string) (*models.RefreshTokenEntity, error) {
 	return &models.RefreshTokenEntity{
+		ID:         identifier,
 		UserID:     userId,
 		Token:      token,
 		ExpiresAt:  time.Now().AddDate(0, 1, 0),
@@ -228,23 +255,9 @@ func (s *authService) LoginUser(username string, password string) (string, strin
 		return "", "", err
 	}
 
-	rToken, status, err := s.getExistingRefreshToken(user.ID)
+	clientToken, identifier, hashedRefreshToken, err := createRefreshToken(username)
 	if err != nil {
 		return "", "", err
-	}
-
-	var refreshToken string
-	var hashedRefreshToken string
-
-	if status == TokenValid {
-		refreshToken = rToken
-	} else {
-		rtoken, hashedToken, err := createRefreshToken(username)
-		if err != nil {
-			return "", "", err
-		}
-		refreshToken = rtoken
-		hashedRefreshToken = hashedToken
 	}
 
 	accessToken, err := createAccessToken(user)
@@ -252,15 +265,13 @@ func (s *authService) LoginUser(username string, password string) (string, strin
 		return "", "", err
 	}
 
-	if status != TokenValid {
-		dbRefreshToken, err := createDbRefreshToken(user.ID, hashedRefreshToken)
-		if err != nil {
-			return "", "", err
-		}
-		s.repo.UpdateRefreshToken(username, dbRefreshToken)
+	dbRefreshToken, err := createDbRefreshToken(identifier, user.ID, hashedRefreshToken)
+	if err != nil {
+		return "", "", err
 	}
+	s.repo.AddRefreshToken(dbRefreshToken)
 
-	return accessToken, refreshToken, nil
+	return accessToken, clientToken, nil
 }
 
 func (s *authService) AuthorizeUser(userId string, accessToken string) error {
@@ -276,16 +287,34 @@ func (s *authService) AuthorizeUser(userId string, accessToken string) error {
 	return nil
 }
 
-func createAccessToken(user *models.UserEntity) (string, error) {
-	accessTokenClaims := jwt.MapClaims{
-		"sub":        user.ID,
-		"first_name": user.FirstName,
-		"last_name":  user.LastName,
-		"email":      user.LastName,
-		"exp":        time.Now().Add(time.Minute * 15).Unix(),
+type jwtCustomClaims struct {
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Email     string `json:"email"`
+	jwt.RegisteredClaims
+}
+
+func splitRefreshToken(refreshToken string) (string, string, error) {
+	parts := strings.Split(refreshToken, ".")
+	if len(parts) != 2 {
+		return "", "", fmt.Errorf("invalid refresh token format")
 	}
 
-	accessToken, err := createToken(&accessTokenClaims)
+	return parts[0], parts[1], nil
+}
+
+func createAccessToken(user *models.UserEntity) (string, error) {
+	accessTokenClaims := &jwtCustomClaims{
+		FirstName: user.FirstName,
+		LastName:  user.LastName,
+		Email:     user.LastName,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   user.ID,
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute * 15)),
+		},
+	}
+
+	accessToken, err := createToken(accessTokenClaims)
 	if err != nil {
 		return "", err
 	}
@@ -293,29 +322,56 @@ func createAccessToken(user *models.UserEntity) (string, error) {
 	return accessToken, nil
 }
 
-func (s *authService) GetAccessToken(userId string, refreshToken string) (string, error) {
+func (s *authService) ClearRefreshToken(userId string, refreshToken string) error {
+	identifier, secret, err := splitRefreshToken(refreshToken)
+	if err != nil {
+		return apperrs.ErrBadRequestBody
+	}
+
+	token, err := s.repo.GetRefreshToken(identifier)
+
+	if VerifyPassword(secret, token.Token) != nil {
+		return apperrs.ErrUnauthorized
+	}
+
+	s.repo.ClearRefreshToken(token.ID)
+	return nil
+}
+
+func (s *authService) GetAccessToken(userId string, refreshToken string) (string, bool, error) {
 	refreshToken, status, err := s.validateRefreshToken(userId, refreshToken)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
 	if status == TokenExpired {
-		s.repo.ClearRefreshToken(userId, refreshToken)
+		slog.Info("Clearing expired refresh token", "userId", userId, "refreshToken", refreshToken)
+		s.ClearRefreshToken(userId, refreshToken)
+		return "", true, apperrs.ErrUnauthorized
 	}
 
 	if status != TokenValid {
-		return "", apperrs.ErrUnauthorized
+		slog.Info(
+			"Invalid refresh token",
+			"userId",
+			userId,
+			"refreshToken",
+			refreshToken,
+			"status",
+			status,
+		)
+		return "", true, apperrs.ErrUnauthorized
 	}
 
 	user, err := s.userService.GetUser(userId)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
 	accessToken, err := createAccessToken(user)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
-	return accessToken, nil
+	return accessToken, false, nil
 }

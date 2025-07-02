@@ -19,9 +19,12 @@ func NewUserHandler(userService services.UserService) *UserHandler {
 	}
 }
 
+func (h *UserHandler) RegisterSignUpRoute(e *echo.Group) {
+	e.POST("", h.CreateUser)
+}
+
 func (h *UserHandler) RegisterRoutes(e *echo.Group) {
 	e.GET("/:id", h.GetUserByID)
-	e.POST("", h.CreateUser)
 	e.PUT("/:id", h.UpdateUser)
 	e.DELETE("/:id", h.DeleteUser)
 }

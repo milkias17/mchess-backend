@@ -23,17 +23,17 @@ func NewDB() *gorm.DB {
 	newLogger := logger.New(
 		log.New(os.Stdout, "\r\n", log.LstdFlags), // io writer
 		logger.Config{
-			SlowThreshold:             time.Second,   // Slow SQL threshold
+			SlowThreshold:             time.Second, // Slow SQL threshold
 			LogLevel:                  logger.Info, // Log level
-			IgnoreRecordNotFoundError: true,          // Ignore ErrRecordNotFound error for logger
-			ParameterizedQueries:      true,          // Don't include params in the SQL log
-			Colorful:                  true,          // Disable color
+			IgnoreRecordNotFoundError: true,        // Ignore ErrRecordNotFound error for logger
+			ParameterizedQueries:      true,        // Don't include params in the SQL log
+			Colorful:                  true,        // Disable color
 		},
 	)
 	db, err := gorm.Open(
 		postgres.Open(dsn),
 		&gorm.Config{
-			Logger: newLogger,
+			Logger:         newLogger,
 			TranslateError: true,
 		},
 	)
@@ -48,7 +48,7 @@ func NewDB() *gorm.DB {
 	sqlDb.SetMaxOpenConns(10)
 	sqlDb.SetMaxIdleConns(100)
 
-	err = db.AutoMigrate(&User{}, &RefreshToken{})
+	err = db.AutoMigrate(&User{}, &RefreshToken{}, &Game{})
 	if err != nil {
 		log.Fatal(err)
 	}

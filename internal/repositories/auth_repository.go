@@ -7,7 +7,6 @@ import (
 	"errors"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var (
@@ -15,9 +14,12 @@ var (
 )
 
 type AuthRepository interface {
-	GetRefreshToken(userId string) (*models.RefreshTokenEntity, error)
-	UpdateRefreshToken(userId string, newToken *models.RefreshTokenEntity) (*string, error)
-	ClearRefreshToken(userId string, token string) error
+	GetRefreshToken(identifier string, opts ...string) (*models.RefreshTokenEntity, error)
+	GetRefreshTokenByUserId(userId string) (*models.RefreshTokenEntity, error)
+	GetAllRefreshTokens(userId string) ([]*models.RefreshTokenEntity, error)
+	AddRefreshToken(newToken *models.RefreshTokenEntity) (*string, error)
+	ClearRefreshToken(refreshTokenId string) error
+	ClearAllRefreshTokens(userId string) error
 }
 
 type authRepositoryImpl struct {
@@ -28,7 +30,30 @@ func NewAuthRepository(db *gorm.DB) AuthRepository {
 	return &authRepositoryImpl{db: db}
 }
 
-func (r *authRepositoryImpl) GetRefreshToken(userId string) (*models.RefreshTokenEntity, error) {
+func (r *authRepositoryImpl) GetRefreshToken(
+	identifier string, opts ...string,
+) (*models.RefreshTokenEntity, error) {
+	var refreshToken database.RefreshToken
+	var result *gorm.DB
+	if len(opts) == 0 {
+		result = r.db.First(&refreshToken, "id = ?", identifier)
+	} else {
+		userId := opts[0]
+		result = r.db.Where("user_id = ? AND id = ?", userId, identifier).First(&refreshToken)
+	}
+
+	if result.Error != nil {
+		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, apperrs.ErrDatabaseError
+	}
+	return refreshToken.ToModel(), nil
+}
+
+func (r *authRepositoryImpl) GetRefreshTokenByUserId(
+	userId string,
+) (*models.RefreshTokenEntity, error) {
 	var refreshToken database.RefreshToken
 	result := r.db.First(&refreshToken, "user_id = ?", userId)
 	if result.Error != nil {
@@ -40,15 +65,28 @@ func (r *authRepositoryImpl) GetRefreshToken(userId string) (*models.RefreshToke
 	return refreshToken.ToModel(), nil
 }
 
-func (r *authRepositoryImpl) UpdateRefreshToken(
+func (r *authRepositoryImpl) GetAllRefreshTokens(
 	userId string,
+) ([]*models.RefreshTokenEntity, error) {
+	var refreshTokens []*database.RefreshToken
+	result := r.db.Where("user_id = ?", userId).Find(&refreshTokens)
+	if result.Error != nil {
+		return nil, apperrs.ErrDatabaseError
+	}
+
+	var refreshTokenEntities []*models.RefreshTokenEntity
+	for _, rToken := range refreshTokens {
+		refreshTokenEntities = append(refreshTokenEntities, rToken.ToModel())
+	}
+	return refreshTokenEntities, nil
+}
+
+func (r *authRepositoryImpl) AddRefreshToken(
 	newToken *models.RefreshTokenEntity,
 ) (*string, error) {
 	refreshToken := database.RefreshTokenFromModel(newToken)
 
-	result := r.db.Clauses(clause.OnConflict{
-		DoNothing: true,
-	}).Create(&refreshToken)
+	result := r.db.Create(&refreshToken)
 
 	if result.Error != nil {
 		return nil, apperrs.ErrDatabaseError
@@ -57,8 +95,18 @@ func (r *authRepositoryImpl) UpdateRefreshToken(
 	return &refreshToken.Token, nil
 }
 
-func (r *authRepositoryImpl) ClearRefreshToken(userId string, token string) error {
-	result := r.db.Unscoped().Where("user_id = ? AND token = ?", userId, token).
+func (r *authRepositoryImpl) ClearRefreshToken(refreshTokenId string) error {
+	result := r.db.Unscoped().Where("id = ?", refreshTokenId).
+		Delete(&database.RefreshToken{})
+	if result.Error != nil {
+		return apperrs.ErrDatabaseError
+	}
+
+	return nil
+}
+
+func (r *authRepositoryImpl) ClearAllRefreshTokens(userId string) error {
+	result := r.db.Unscoped().Where("user_id = ?", userId).
 		Delete(&database.RefreshToken{})
 	if result.Error != nil {
 		return apperrs.ErrDatabaseError

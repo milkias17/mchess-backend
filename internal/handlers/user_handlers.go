@@ -11,11 +11,16 @@ import (
 
 type UserHandler struct {
 	userService services.UserService
+	gameService services.GameService
 }
 
-func NewUserHandler(userService services.UserService) *UserHandler {
+func NewUserHandler(
+	userService services.UserService,
+	gameService services.GameService,
+) *UserHandler {
 	return &UserHandler{
 		userService: userService,
+		gameService: gameService,
 	}
 }
 
@@ -25,8 +30,38 @@ func (h *UserHandler) RegisterSignUpRoute(e *echo.Group) {
 
 func (h *UserHandler) RegisterRoutes(e *echo.Group) {
 	e.GET("/:id", h.GetUserByID)
+	e.GET("/:id/game-stats", h.GetUserGameStats)
+	e.GET("/:id/games", h.GetUserGames)
 	e.PUT("/:id", h.UpdateUser)
 	e.DELETE("/:id", h.DeleteUser)
+}
+
+func (h *UserHandler) GetUserGames(c echo.Context) error {
+	userId := c.Param("id")
+	if userId == "" {
+		return c.String(http.StatusBadRequest, "Missing user ID")
+	}
+
+	games, err := h.gameService.GetGamesForUser(userId)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, games)
+}
+
+func (h *UserHandler) GetUserGameStats(c echo.Context) error {
+	userId := c.Param("id")
+	if userId == "" {
+		return c.String(http.StatusBadRequest, "Missing user ID")
+	}
+
+	gameStats, err := h.gameService.GetGameStats(userId)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, gameStats)
 }
 
 func (h *UserHandler) GetUserByID(c echo.Context) error {
@@ -95,33 +130,3 @@ func (h *UserHandler) DeleteUser(c echo.Context) error {
 
 	return c.NoContent(http.StatusNoContent)
 }
-
-// --- Example main function setup ---
-
-/*
-func main() {
-	e := echo.New()
-
-	// 1. Setup GORM DB connection (as shown in previous examples)
-	// db, err := gorm.Open(...)
-	// if err != nil { panic(...) }
-
-	// 2. Create Repository instance
-	// userRepo := repository.NewUserRepository(db)
-
-	// 3. Create Service instance, injecting the repository
-	// userService := services.NewUserService(userRepo)
-
-	// 4. Create Handler instance, injecting the service
-	// userHandler := NewUserHandler(userService)
-
-	// 5. Create an Echo group for /users routes
-	// userGroup := e.Group("/users")
-
-	// 6. Register user routes using the handler method
-	// userHandler.RegisterRoutes(userGroup)
-
-	// Start the server
-	// e.Logger.Fatal(e.Start(":1323"))
-}
-*/

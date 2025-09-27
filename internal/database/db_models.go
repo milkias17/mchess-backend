@@ -96,11 +96,11 @@ type Game struct {
 	TimeFormat    string        `gorm:"not null;"`
 	Moves         []models.Move `gorm:"serializer:json"`
 	HasCompleted  bool          `gorm:"not null;default:false"`
-	Winner        *string
+	Outcome       *string
 	WinningReason *models.WinningReasonString
 
-	WhiteUser User
-	BlackUser User
+	WhiteUser User `gorm:"foreignkey:WhiteUserID;references:ID"`
+	BlackUser User `gorm:"foreignkey:BlackUserID;references:ID"`
 }
 
 func (g *Game) GetTimeFormat() (time.Duration, time.Duration, error) {
@@ -129,8 +129,10 @@ func (g *Game) ToModel() *models.GameEntity {
 		BlackUserID:   g.BlackUserID,
 		TimeFormat:    g.TimeFormat,
 		HasCompleted:  g.HasCompleted,
-		Winner:        g.Winner,
+		Outcome:       g.Outcome,
 		WinningReason: g.WinningReason,
+		WhiteUsername: g.WhiteUser.Username,
+		BlackUsername: g.BlackUser.Username,
 
 		CreatedAt: g.CreatedAt,
 		UpdatedAt: g.UpdatedAt,
@@ -162,7 +164,7 @@ func GameFromModel(g *models.GameEntity) *Game {
 		BlackUserID:   g.BlackUserID,
 		TimeFormat:    g.TimeFormat,
 		HasCompleted:  g.HasCompleted,
-		Winner:        g.Winner,
+		Outcome:       g.Outcome,
 		WinningReason: g.WinningReason,
 	}
 

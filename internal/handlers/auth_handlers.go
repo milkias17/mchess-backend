@@ -28,13 +28,79 @@ func (h *AuthHandler) RegisterRoutes(e *echo.Group) {
 	e.POST("/refresh-token", h.RefreshToken)
 }
 
-func (h *AuthHandler) RegisterMiddlewares(e *echo.Group) {
+func (h *AuthHandler) GetHTTPJWTConfig() echojwt.Config {
 	secretKey := services.GetSecretKey()
-	e.Use(echojwt.WithConfig(echojwt.Config{
+	return echojwt.Config{
 		SigningKey:    secretKey,
 		SigningMethod: jwt.SigningMethodHS512.Name,
-	}))
+		NewClaimsFunc: func(c echo.Context) jwt.Claims {
+			return &services.JwtCustomClaims{}
+		},
+		SuccessHandler: func(c echo.Context) {
+			token, ok := c.Get("user").(*jwt.Token)
+			if !ok {
+				log.Println("JWT middleware succeeded but context did not contain *jwt.Token")
+				return
+			}
 
+			claims, ok := token.Claims.(*services.JwtCustomClaims)
+			if !ok {
+				log.Println("JWT token claims not of *services.JwtCustomClaims type")
+				return
+			}
+
+			c.Set("user", claims)
+		},
+		ErrorHandler: func(c echo.Context, err error) error {
+			return echo.NewHTTPError(
+				http.StatusUnauthorized,
+				"Invalid or missing authentication for HTTP request",
+			)
+		},
+	}
+}
+
+func (h *AuthHandler) RegisterMiddlewares(e *echo.Group) {
+	e.Use(echojwt.WithConfig(h.GetHTTPJWTConfig()))
+}
+
+func (h *AuthHandler) GetWebSocketJWTConfig() echojwt.Config {
+	secretKey := services.GetSecretKey()
+	return echojwt.Config{
+		SigningKey:    secretKey,
+		SigningMethod: jwt.SigningMethodHS512.Name,
+		TokenLookup:   "query:token",
+		NewClaimsFunc: func(c echo.Context) jwt.Claims {
+			return &services.JwtCustomClaims{}
+		},
+		SuccessHandler: func(c echo.Context) {
+			token, ok := c.Get("user").(*jwt.Token)
+			if !ok {
+				log.Println("JWT middleware succeeded but context did not contain *jwt.Token")
+				return
+			}
+			claims, ok := token.Claims.(*services.JwtCustomClaims)
+			if !ok {
+				log.Println(
+					"JWT token claims not of *services.JwtCustomClaims type: %v",
+					token.Claims,
+				)
+				return
+			}
+
+			c.Set("user", claims)
+		},
+		ErrorHandler: func(c echo.Context, err error) error {
+			return echo.NewHTTPError(
+				http.StatusUnauthorized,
+				"Invalid or missing token for WebSocket connection",
+			)
+		},
+	}
+}
+
+func (h *AuthHandler) RegisterWebsocketMiddleware(e *echo.Group) {
+	e.Use(echojwt.WithConfig(h.GetWebSocketJWTConfig()))
 }
 
 type loginUserRequest struct {

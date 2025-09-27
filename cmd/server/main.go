@@ -86,8 +86,18 @@ func main() {
 	authService := services.NewAuthService(authRepo, userService)
 	authHandler := handlers.NewAuthHandler(authService)
 
+	gameGroup := e.Group("/game")
+	gameRepo := repositories.NewGameRepository(db)
+	gameService := services.NewGameService(gameRepo)
+	gameHandler := handlers.NewGameHandler(gameService)
+	gameHandler.RegisterRoutes(
+		gameGroup,
+		authHandler.GetHTTPJWTConfig(),
+		authHandler.GetWebSocketJWTConfig(),
+	)
+
 	userGroup := e.Group("/user")
-	userHandler := handlers.NewUserHandler(userService)
+	userHandler := handlers.NewUserHandler(userService, gameService)
 	userHandler.RegisterSignUpRoute(userGroup)
 	authHandler.RegisterMiddlewares(userGroup)
 
@@ -95,12 +105,6 @@ func main() {
 
 	authGroup := e.Group("/auth")
 	authHandler.RegisterRoutes(authGroup)
-
-	gameGroup := e.Group("/game")
-	gameRepo := repositories.NewGameRepository(db)
-	gameService := services.NewGameService(gameRepo)
-	gameHandler := handlers.NewGameHandler(gameService)
-	gameHandler.RegisterRoutes(gameGroup)
 
 	e.Logger.Fatal(e.Start(":1323"))
 }

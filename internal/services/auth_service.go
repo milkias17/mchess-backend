@@ -66,7 +66,7 @@ func GetSecretKey() []byte {
 	return secretKey
 }
 
-func createToken(claims *jwtCustomClaims) (string, error) {
+func createToken(claims *JwtCustomClaims) (string, error) {
 	token := jwt.NewWithClaims(jwt.SigningMethodHS512, *claims)
 
 	secretKey := GetSecretKey()
@@ -287,7 +287,7 @@ func (s *authService) AuthorizeUser(userId string, accessToken string) error {
 	return nil
 }
 
-type jwtCustomClaims struct {
+type JwtCustomClaims struct {
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
 	Email     string `json:"email"`
@@ -304,7 +304,7 @@ func splitRefreshToken(refreshToken string) (string, string, error) {
 }
 
 func createAccessToken(user *models.UserEntity) (string, error) {
-	accessTokenClaims := &jwtCustomClaims{
+	accessTokenClaims := &JwtCustomClaims{
 		FirstName: user.FirstName,
 		LastName:  user.LastName,
 		Email:     user.LastName,

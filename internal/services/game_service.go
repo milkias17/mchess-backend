@@ -234,6 +234,19 @@ func (g *liveGame) HandleMessage(client *Client, msg ChessMessage) error {
 		}
 
 		return g.HandleMove(client, &move)
+	case "resignation":
+		slog.Info("Resignation", "gameId", g.Id)
+		g.mu.Lock()
+
+		switch client.UserId {
+		case g.WhiteId:
+			g.game.Resign(chess.White)
+		case g.BlackId:
+			g.game.Resign(chess.Black)
+		}
+
+		g.mu.Unlock()
+		g.EndGame(models.WinningReasonResignation)
 	}
 
 	return nil
@@ -331,14 +344,7 @@ func (g *liveGame) HandleMove(client *Client, move *models.Move) error {
 
 	if outcome := g.game.Outcome(); outcome != chess.NoOutcome {
 		slog.Info("Game ended", "gameId", g.Id, "outcome", outcome)
-		gameEntity := g.EndGame(models.WinningReasonCheckmate)
-		g.hub.playersBroadcast <- &BroadcastMessage{
-			GameId: g.Id,
-			Data: ChessMessage{
-				Type: "game_ended",
-				Data: gameEntity,
-			},
-		}
+		g.EndGame(models.WinningReasonCheckmate)
 	}
 
 	return nil
@@ -375,7 +381,13 @@ func (g *liveGame) EndGame(reason models.WinningReasonString) *models.GameEntity
 		slog.Error("Error creating game", "err", err)
 	}
 
-	g.hub.RemoveGame(g.Id)
+	g.hub.playersBroadcast <- &BroadcastMessage{
+		GameId: g.Id,
+		Data: ChessMessage{
+			Type: "game_ended",
+			Data: dbGameEntity,
+		},
+	}
 
 	return dbGameEntity
 }
@@ -554,19 +566,13 @@ func (h *Hub) startTimeoutChecker(interval time.Duration) {
 					continue
 				}
 				if game.BlackTime == 0 || game.WhiteTime == 0 {
-					gameEntity := game.EndGame(models.WinningReasonTimeout)
 					if game.BlackTime == 0 {
 						game.game.Resign(chess.Black)
 					} else {
 						game.game.Resign(chess.White)
 					}
-					h.playersBroadcast <- &BroadcastMessage{
-						GameId: game.Id,
-						Data: ChessMessage{
-							Type: "game_ended",
-							Data: gameEntity,
-						},
-					}
+
+					game.EndGame(models.WinningReasonTimeout)
 				}
 			}
 		}
@@ -615,6 +621,10 @@ func (h *Hub) Run() {
 			}
 			game.whiteClient.Send <- msg.Data
 			game.blackClient.Send <- msg.Data
+
+			if msg.Data.Type == "game_ended" {
+				h.RemoveGame(msg.GameId)
+			}
 		}
 	}
 }

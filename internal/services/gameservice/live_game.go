@@ -3,6 +3,7 @@ package gameservice
 import (
 	apperrs "better-mchess-backend/internal/apperrors"
 	"better-mchess-backend/internal/models"
+	"container/heap"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -32,6 +33,47 @@ type liveGame struct {
 	hub          *Hub           `json:"-"`
 	game         *chess.Game    `json:"-"`
 	createdAt    time.Time      `json:"-"`
+	heapIndex    int            `json:"-"`
+}
+
+func (lg *liveGame) GetMinDuration() time.Duration {
+	var blackTime time.Duration
+	var whiteTime time.Duration
+
+	if lg.CurrentTurn == "white" {
+		blackTime = lg.BlackTime
+		curTime := time.Now()
+		elapsedTime := curTime.Sub(lg.LastMoveTime)
+		whiteTime = lg.WhiteTime - elapsedTime
+	} else {
+		whiteTime = lg.WhiteTime
+		curTime := time.Now()
+		elapsedTime := curTime.Sub(lg.LastMoveTime)
+		blackTime = lg.BlackTime - elapsedTime
+	}
+
+	return min(whiteTime, blackTime)
+}
+
+func (lg *liveGame) GetLiveTime(color string) time.Duration {
+	if color == "white" {
+		if lg.CurrentTurn == "black" {
+			return lg.WhiteTime
+		}
+
+		curTime := time.Now()
+		elapsedTime := curTime.Sub(lg.LastMoveTime)
+		whiteTime := lg.WhiteTime - elapsedTime
+		return whiteTime
+	}
+	if lg.CurrentTurn == "White" {
+		return lg.BlackTime
+	}
+
+	curTime := time.Now()
+	elapsedTime := curTime.Sub(lg.LastMoveTime)
+	blackTime := lg.BlackTime - elapsedTime
+	return blackTime
 }
 
 func (lg *liveGame) MarshalJSON() ([]byte, error) {
@@ -128,6 +170,12 @@ func (g *liveGame) AddClient(client *Client) {
 			},
 		}
 		slog.Info("Broadcasting game sent", "gameId", g.Id)
+
+		oldMin := g.hub.gamesPQ.Peek()
+		heap.Push(g.hub.gamesPQ, g)
+		if g.hub.gamesPQ.Peek() != oldMin {
+			g.hub.wakeTimer <- struct{}{}
+		}
 
 	}
 }
@@ -248,6 +296,11 @@ func (g *liveGame) HandleMove(client *Client, move *models.Move) error {
 		g.CurrentTurn = "black"
 		g.WhiteTime -= elapsedTime
 		g.WhiteTime += g.Increment
+		if g.WhiteTime <= 0 {
+			g.game.Resign(chess.Black)
+			g.EndGame(models.WinningReasonTimeout)
+			return nil
+		}
 		g.LastMoveTime = curTime
 		if g.blackClient == nil {
 			slog.Error("No Black Client when making move", "blackClient", g.blackClient)
@@ -257,6 +310,11 @@ func (g *liveGame) HandleMove(client *Client, move *models.Move) error {
 		g.CurrentTurn = "white"
 		g.BlackTime -= elapsedTime
 		g.BlackTime += g.Increment
+		if g.BlackTime <= 0 {
+			g.game.Resign(chess.Black)
+			g.EndGame(models.WinningReasonTimeout)
+			return nil
+		}
 		g.LastMoveTime = curTime
 		if g.whiteClient == nil {
 			slog.Error("No White Client when making move", "whiteClient", g.whiteClient)
@@ -281,6 +339,12 @@ func (g *liveGame) HandleMove(client *Client, move *models.Move) error {
 	if outcome := g.game.Outcome(); outcome != chess.NoOutcome {
 		slog.Info("Game ended", "gameId", g.Id, "outcome", outcome)
 		g.EndGame(models.WinningReasonCheckmate)
+	}
+
+	oldMin := g.hub.gamesPQ.Peek()
+	heap.Fix(g.hub.gamesPQ, g.heapIndex)
+	if g.hub.gamesPQ.Peek() != oldMin {
+		g.hub.wakeTimer <- struct{}{}
 	}
 
 	return nil

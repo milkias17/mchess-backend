@@ -3,6 +3,7 @@ package gameservice
 import (
 	apperrs "better-mchess-backend/internal/apperrors"
 	"better-mchess-backend/internal/models"
+	"container/heap"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -49,7 +50,7 @@ func (g *GameConfig) GetTimeAndIncrement() (time.Duration, time.Duration) {
 	increment, err := time.ParseDuration(parts[1] + "s")
 	if err != nil {
 		slog.Error("invalid", "timeFormat", timeFormat)
-		return 0, 0
+		return time.Minute * 3, time.Second * 2
 	}
 	return totalTime, increment
 }
@@ -111,28 +112,112 @@ type BroadcastMessage struct {
 	Data   ChessMessage
 }
 
+// use a PQ for game timeout scheduling
+type GamePQ []*liveGame
+
+func (h GamePQ) Len() int {
+	return len(h)
+}
+
+func (h GamePQ) Less(i, j int) bool {
+	gameI := h[i]
+	gameJ := h[j]
+
+	return gameI.GetMinDuration() < gameJ.GetMinDuration()
+}
+
+func (h GamePQ) Swap(i, j int) {
+	h[i], h[j] = h[j], h[i]
+	h[i].heapIndex = i
+	h[j].heapIndex = j
+}
+
+func (h *GamePQ) Push(x any) {
+	game := x.(*liveGame)
+	game.heapIndex = len(*h)
+	*h = append(*h, game)
+}
+
+func (h *GamePQ) Pop() any {
+	old := *h
+	n := len(old)
+	game := old[n-1]
+	game.heapIndex = -1
+	*h = old[0 : n-1]
+	return game
+}
+
+func (h *GamePQ) Peek() *liveGame {
+	if h.Len() == 0 {
+		return nil
+	}
+
+	return (*h)[0]
+}
+
+func (h *GamePQ) MinDuration() time.Duration {
+	game := h.Peek()
+	if game == nil {
+		return -1
+	}
+
+	return game.GetMinDuration()
+}
+
+func (h *GamePQ) Remove(i int) {
+	if i == 0 {
+		game := heap.Pop(h).(*liveGame)
+		game.hub.wakeTimer <- struct{}{}
+		return
+	}
+
+	old := *h
+	oldMin := old.Peek()
+	n := len(old)
+	if i < 0 || i >= n {
+		return
+	}
+
+	h.Swap(i, n-1)
+	*h = old[0 : n-1]
+
+	if i < len(*h) {
+		heap.Fix(h, i)
+		if h.Peek() != oldMin {
+			h.Peek().hub.wakeTimer <- struct{}{}
+		}
+	}
+}
+
 type Hub struct {
 	mu                 sync.RWMutex
 	games              map[string]*liveGame
+	gamesPQ            *GamePQ
 	Register           chan *Client
 	Unregister         chan *Client
 	spectatorBroadcast chan *BroadcastMessage
 	playersBroadcast   chan *BroadcastMessage
+	wakeTimer          chan struct{}
 	gameService        GameService
 }
 
 func NewHub() *Hub {
+	gamesPQ := &GamePQ{}
+	heap.Init(gamesPQ)
+
 	return &Hub{
 		games:              make(map[string]*liveGame),
+		gamesPQ:            gamesPQ,
 		Register:           make(chan *Client),
 		Unregister:         make(chan *Client),
 		spectatorBroadcast: make(chan *BroadcastMessage),
 		playersBroadcast:   make(chan *BroadcastMessage, 1),
+		wakeTimer:          make(chan struct{}),
 	}
 }
 
-func (h *Hub) SetGameService(gameService *GameService) {
-	h.gameService = *gameService
+func (h *Hub) SetGameService(gameService GameService) {
+	h.gameService = gameService
 }
 
 func (h *Hub) CreateGame(gameConfig *GameConfig) *liveGame {
@@ -149,7 +234,10 @@ func (h *Hub) CreateGame(gameConfig *GameConfig) *liveGame {
 		game:        chess.NewGame(),
 		createdAt:   time.Now(),
 	}
-	h.SetGame(game.Id, game)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.games[game.Id] = game
+
 	return game
 }
 
@@ -176,30 +264,6 @@ func (h *Hub) RemoveGame(gameId string) {
 	defer h.mu.Unlock()
 
 	delete(h.games, gameId)
-}
-
-func (h *Hub) startTimeoutChecker(interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	go func() {
-		for range ticker.C {
-			h.mu.RLock()
-			for _, game := range h.games {
-				if !game.HasBegun {
-					continue
-				}
-				if game.BlackTime == 0 || game.WhiteTime == 0 {
-					if game.BlackTime == 0 {
-						game.game.Resign(chess.Black)
-					} else {
-						game.game.Resign(chess.White)
-					}
-
-					game.EndGame(models.WinningReasonTimeout)
-				}
-			}
-		}
-		h.mu.RUnlock()
-	}()
 }
 
 func (h *Hub) Run() {
@@ -241,12 +305,97 @@ func (h *Hub) Run() {
 			if err != nil {
 				continue
 			}
-			game.whiteClient.Send <- msg.Data
-			game.blackClient.Send <- msg.Data
+
+			if game.whiteClient != nil {
+				game.whiteClient.Send <- msg.Data
+			}
+			if game.blackClient != nil {
+				game.blackClient.Send <- msg.Data
+			}
 
 			if msg.Data.Type == "game_ended" {
 				h.RemoveGame(msg.GameId)
 			}
+		}
+	}
+}
+
+// func (h *Hub) startTimeoutChecker(interval time.Duration) {
+// 	ticker := time.NewTicker(interval)
+// 	go func() {
+// 		for range ticker.C {
+// 			h.mu.RLock()
+// 			for _, game := range h.games {
+// 				if !game.HasBegun {
+// 					continue
+// 				}
+// 				if game.BlackTime == 0 || game.WhiteTime == 0 {
+// 					if game.BlackTime == 0 {
+// 						game.game.Resign(chess.Black)
+// 					} else {
+// 						game.game.Resign(chess.White)
+// 					}
+//
+// 					game.EndGame(models.WinningReasonTimeout)
+// 				}
+// 			}
+// 		}
+// 		h.mu.RUnlock()
+// 	}()
+// }
+
+func (h *Hub) resetTicker(ticker *time.Ticker) {
+	newMinDuration := h.gamesPQ.MinDuration()
+	slog.Info("Timer waked up", "duration", newMinDuration)
+	ticker.Reset(newMinDuration)
+}
+
+func (h *Hub) StartTimeoutChecker() {
+	h.mu.Lock()
+	tickerDuration := time.Hour
+	if h.gamesPQ.Len() != 0 {
+		tickerDuration = h.gamesPQ.MinDuration()
+	}
+	ticker := time.NewTicker(tickerDuration)
+	h.mu.Unlock()
+	defer ticker.Stop()
+
+	fmt.Println("Timeout Checker Running")
+	for {
+		select {
+		case _ = <-ticker.C:
+			shouldReset := false
+			h.mu.Lock()
+			slog.Info("Ticker now checking timeouts", "minDuration", h.gamesPQ.MinDuration())
+			fmt.Println(h.gamesPQ.MinDuration())
+			for h.gamesPQ.Len() > 0 && h.gamesPQ.MinDuration() <= 0 {
+				shouldReset = true
+				game := heap.Pop(h.gamesPQ).(*liveGame)
+				if game.BlackTime <= 0 {
+					game.game.Resign(chess.Black)
+				} else {
+					game.game.Resign(chess.White)
+				}
+				game.EndGame(models.WinningReasonTimeout)
+			}
+			slog.Info(
+				"Ticker finished checking",
+				"shouldReset",
+				shouldReset && h.gamesPQ.Len() != 0,
+			)
+			if h.gamesPQ.Len() == 0 {
+				slog.Info("Resetting ticker to 1 hour")
+				ticker.Reset(time.Hour)
+			} else if shouldReset {
+				newMinDuration := h.gamesPQ.MinDuration()
+				slog.Info("Resetting ticker to", "minDuration", newMinDuration)
+				ticker.Reset(newMinDuration)
+			}
+			h.mu.Unlock()
+		case <-h.wakeTimer:
+			h.mu.Lock()
+			h.resetTicker(ticker)
+			h.mu.Unlock()
 		}
 	}
 }

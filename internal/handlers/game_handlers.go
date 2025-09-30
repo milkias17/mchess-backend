@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	// apperrs "better-mchess-backend/internal/apperrors"
 	"better-mchess-backend/internal/services"
 	"better-mchess-backend/internal/services/gameservice"
 	"fmt"
@@ -28,7 +27,7 @@ type GameHandler struct {
 }
 
 func NewGameHandler(gameService gameservice.GameService) *GameHandler {
-	hub.SetGameService(&gameService)
+	hub.SetGameService(gameService)
 	return &GameHandler{
 		gameService: gameService,
 	}
@@ -40,9 +39,12 @@ func (h *GameHandler) RegisterRoutes(
 	websocketMiddleware echojwt.Config,
 ) {
 	go hub.Run()
+	go hub.StartTimeoutChecker()
 	e.GET("/live/:id", h.LiveGame)
 	e.POST("/live", h.CreateLiveGame, echojwt.WithConfig(httpMiddleware))
 	e.GET("/:id", h.GetCompletedGame, echojwt.WithConfig(httpMiddleware))
+
+	fmt.Println("Registered Routes!")
 }
 
 type liveGameCreateRequest struct {

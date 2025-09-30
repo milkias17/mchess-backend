@@ -297,7 +297,7 @@ func (g *liveGame) HandleMove(client *Client, move *models.Move) error {
 		g.WhiteTime -= elapsedTime
 		g.WhiteTime += g.Increment
 		if g.WhiteTime <= 0 {
-			g.game.Resign(chess.Black)
+			g.game.Resign(chess.White)
 			g.EndGame(models.WinningReasonTimeout)
 			return nil
 		}

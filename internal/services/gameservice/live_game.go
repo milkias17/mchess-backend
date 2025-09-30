@@ -52,7 +52,8 @@ func (lg *liveGame) GetMinDuration() time.Duration {
 		blackTime = lg.BlackTime - elapsedTime
 	}
 
-	return min(whiteTime, blackTime)
+	minValue := min(whiteTime, blackTime)
+	return max(minValue, 0)
 }
 
 func (lg *liveGame) GetLiveTime(color string) time.Duration {
@@ -66,7 +67,8 @@ func (lg *liveGame) GetLiveTime(color string) time.Duration {
 		whiteTime := lg.WhiteTime - elapsedTime
 		return whiteTime
 	}
-	if lg.CurrentTurn == "White" {
+
+	if lg.CurrentTurn == "white" {
 		return lg.BlackTime
 	}
 
@@ -105,6 +107,20 @@ func (g *liveGame) hasGameStarted() bool {
 	return g.WhiteId != "" && g.BlackId != ""
 }
 
+func (g *liveGame) updateCurrentTime() {
+	slog.Info("Updating Current Time")
+	curTime := time.Now()
+	elapsedTime := curTime.Sub(g.LastMoveTime)
+
+	if g.CurrentTurn == "white" {
+		g.WhiteTime -= elapsedTime
+	} else {
+		g.BlackTime -= elapsedTime
+	}
+
+	g.LastMoveTime = curTime
+}
+
 func (g *liveGame) AddClient(client *Client) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -115,16 +131,22 @@ func (g *liveGame) AddClient(client *Client) {
 	if g.WhiteId == client.UserId {
 		slog.Info("Adding white client", "userId", client.UserId)
 		g.whiteClient = client
-		client.Send <- ChessMessage{
-			Type: "game_started",
-			Data: g,
+		if g.HasBegun {
+			g.updateCurrentTime()
+			client.Send <- ChessMessage{
+				Type: "game_started",
+				Data: g,
+			}
 		}
 	} else if g.BlackId == client.UserId {
 		slog.Info("Adding black client", "userId", client.UserId)
 		g.blackClient = client
-		client.Send <- ChessMessage{
-			Type: "game_started",
-			Data: g,
+		if g.HasBegun {
+			g.updateCurrentTime()
+			client.Send <- ChessMessage{
+				Type: "game_started",
+				Data: g,
+			}
 		}
 	} else if g.WhiteId != "" && g.BlackId != "" {
 		slog.Info("Adding spectator", "userId", client.UserId)
@@ -206,7 +228,7 @@ func (g *liveGame) HandleMessage(client *Client, msg ChessMessage) error {
 
 		jsonBytes, err := json.Marshal(msg.Data)
 		if err != nil {
-			slog.Error("invalid move data: %v", msg.Data)
+			slog.Error("invalid move data", "data", msg.Data)
 			return apperrs.ErrBadRequestBody
 		}
 
@@ -238,6 +260,8 @@ func (g *liveGame) HandleMessage(client *Client, msg ChessMessage) error {
 
 func (g *liveGame) HandleMove(client *Client, move *models.Move) error {
 	curTime := time.Now()
+	g.mu.Lock()
+	defer g.mu.Unlock()
 
 	var clientId string
 	if g.CurrentTurn == "white" {
@@ -281,9 +305,6 @@ func (g *liveGame) HandleMove(client *Client, move *models.Move) error {
 		return apperrs.ErrBadRequestBody
 	}
 
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
 	err := g.game.PushNotationMove(move.San, chess.AlgebraicNotation{}, nil)
 	if err != nil {
 		slog.Error("Error pushing move", "err", err)
@@ -319,11 +340,6 @@ func (g *liveGame) HandleMove(client *Client, move *models.Move) error {
 		if g.whiteClient == nil {
 			slog.Error("No White Client when making move", "whiteClient", g.whiteClient)
 			return apperrs.ErrBadRequestBody
-		}
-		g.whiteClient.Send <- ChessMessage{
-			Type: "move",
-			Game: g,
-			Data: move,
 		}
 	}
 

@@ -5,6 +5,7 @@ import (
 	"better-mchess-backend/internal/handlers"
 	"better-mchess-backend/internal/repositories"
 	"better-mchess-backend/internal/services"
+	"better-mchess-backend/internal/services/gameservice"
 	"fmt"
 	"io"
 	"net/http"
@@ -88,7 +89,7 @@ func main() {
 
 	gameGroup := e.Group("/game")
 	gameRepo := repositories.NewGameRepository(db)
-	gameService := services.NewGameService(gameRepo)
+	gameService := gameservice.NewGameService(gameRepo)
 	gameHandler := handlers.NewGameHandler(gameService)
 	gameHandler.RegisterRoutes(
 		gameGroup,

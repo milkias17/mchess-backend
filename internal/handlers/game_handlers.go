@@ -3,11 +3,10 @@ package handlers
 import (
 	// apperrs "better-mchess-backend/internal/apperrors"
 	"better-mchess-backend/internal/services"
+	"better-mchess-backend/internal/services/gameservice"
 	"fmt"
 	"log/slog"
 	"net/http"
-
-	// "strconv"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
@@ -21,14 +20,14 @@ var (
 			return true
 		},
 	}
-	hub = services.NewHub()
+	hub = gameservice.NewHub()
 )
 
 type GameHandler struct {
-	gameService services.GameService
+	gameService gameservice.GameService
 }
 
-func NewGameHandler(gameService services.GameService) *GameHandler {
+func NewGameHandler(gameService gameservice.GameService) *GameHandler {
 	hub.SetGameService(&gameService)
 	return &GameHandler{
 		gameService: gameService,
@@ -71,7 +70,7 @@ func (h *GameHandler) CreateLiveGame(c echo.Context) error {
 		return err
 	}
 
-	gameConfig := &services.GameConfig{
+	gameConfig := &gameservice.GameConfig{
 		TimeFormat: req.TimeFormat,
 	}
 
@@ -143,12 +142,12 @@ func (h *GameHandler) LiveGame(c echo.Context) error {
 		),
 	)
 
-	client := &services.Client{
+	client := &gameservice.Client{
 		Conn:   ws,
 		GameId: id,
 		UserId: user.Subject,
 		Hub:    hub,
-		Send:   make(chan services.ChessMessage),
+		Send:   make(chan gameservice.ChessMessage),
 	}
 
 	hub.Register <- client

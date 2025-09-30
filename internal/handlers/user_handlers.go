@@ -4,6 +4,7 @@ import (
 	apperrs "better-mchess-backend/internal/apperrors"
 	"better-mchess-backend/internal/models"
 	"better-mchess-backend/internal/services"
+	"better-mchess-backend/internal/services/gameservice"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
@@ -11,12 +12,12 @@ import (
 
 type UserHandler struct {
 	userService services.UserService
-	gameService services.GameService
+	gameService gameservice.GameService
 }
 
 func NewUserHandler(
 	userService services.UserService,
-	gameService services.GameService,
+	gameService gameservice.GameService,
 ) *UserHandler {
 	return &UserHandler{
 		userService: userService,

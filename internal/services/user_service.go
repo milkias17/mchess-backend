@@ -9,6 +9,7 @@ import (
 type UserService interface {
 	GetUser(id string) (*models.UserEntity, error)
 	GetUserByUsername(username string) (*models.UserEntity, error)
+	SearchUser(query string) ([]*models.UserEntity, error)
 	CreateUser(user *models.UserEntity) (*models.UserEntity, error)
 	UpdateUser(user *models.UserEntity) error
 	DeleteUser(id string) error
@@ -38,6 +39,15 @@ func (s *userService) GetUserByUsername(username string) (*models.UserEntity, er
 	}
 
 	return user, nil
+}
+
+func (s *userService) SearchUser(query string) ([]*models.UserEntity, error) {
+	users, err := s.repo.SearchUser(query)
+	if err != nil {
+		return nil, err
+	}
+
+	return users, nil
 }
 
 func (s *userService) CreateUser(user *models.UserEntity) (*models.UserEntity, error) {

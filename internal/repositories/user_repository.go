@@ -4,6 +4,7 @@ import (
 	apperrs "better-mchess-backend/internal/apperrors"
 	"better-mchess-backend/internal/database"
 	"better-mchess-backend/internal/models"
+	"strings"
 
 	"errors"
 
@@ -15,6 +16,7 @@ type UserRepository interface {
 	Create(user *models.UserEntity) (*models.UserEntity, error)
 	FindByID(id string) (*models.UserEntity, error)
 	FindByUsername(username string) (*models.UserEntity, error)
+	SearchUser(query string) ([]*models.UserEntity, error)
 	Update(user *models.UserEntity) error
 	Delete(id string) error
 }
@@ -62,6 +64,35 @@ func (r *userRepositoryImpl) FindByUsername(username string) (*models.UserEntity
 		return nil, apperrs.ErrDatabaseError
 	}
 	return user.ToModel(), nil
+}
+
+func (r *userRepositoryImpl) SearchUser(
+	query string,
+) ([]*models.UserEntity, error) {
+	var dbUsers []database.User
+	if strings.TrimSpace(query) == "" {
+		return nil, apperrs.ErrBadRequestBody
+	}
+
+	pattern := "%" + query + "%"
+	result := r.db.Select("id", "username", "first_name", "last_name").
+		Where("username ILIKE ?", pattern).
+		Or("first_name ILIKE ?", pattern).
+		Or("last_name ILIKE ?", pattern).
+		Find(&dbUsers)
+	if result.Error != nil {
+		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
+			return nil, apperrs.ErrUserNotFound
+		}
+		return nil, apperrs.ErrDatabaseError
+	}
+
+	var users []*models.UserEntity
+	for _, dbUser := range dbUsers {
+		users = append(users, dbUser.ToModel())
+	}
+
+	return users, nil
 }
 
 func (r *userRepositoryImpl) FindByEmail(email string) (*models.UserEntity, error) {

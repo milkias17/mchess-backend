@@ -31,6 +31,7 @@ func (h *UserHandler) RegisterSignUpRoute(e *echo.Group) {
 
 func (h *UserHandler) RegisterRoutes(e *echo.Group) {
 	e.GET("/:id", h.GetUserByID)
+	e.GET("/search", h.SearchUser)
 	e.GET("/:id/game-stats", h.GetUserGameStats)
 	e.GET("/:id/games", h.GetUserGames)
 	e.PUT("/:id", h.UpdateUser)
@@ -82,6 +83,20 @@ func (h *UserHandler) GetUserByID(c echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, user)
+}
+
+func (h *UserHandler) SearchUser(c echo.Context) error {
+	query := c.QueryParam("q")
+	if query == "" {
+		return c.NoContent(http.StatusBadRequest)
+	}
+
+	users, err := h.userService.SearchUser(query)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, users)
 }
 
 func (h *UserHandler) CreateUser(c echo.Context) error {
